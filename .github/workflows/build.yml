@@ -1,0 +1,56 @@
+name: build-hermes-image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout official hermes-agent
+        run: git clone --depth 1 https://github.com/NousResearch/hermes-agent.git hermes
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+            /opt/hostedtoolcache/CodeQL /usr/local/.ghcup || true
+          df -h /
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login ghcr
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push (linux/amd64)
+        run: |
+          cd hermes
+          docker buildx build --push \
+            --platform linux/amd64 \
+            --provenance=false \
+            -t ghcr.io/linpeiming666-hash/hermes-agent:latest \
+            -f Dockerfile .
+          echo '=== image size ==='
+          docker buildx imagetools inspect ghcr.io/linpeiming666-hash/hermes-agent:latest || true
+
+      - name: Try make package public
+        continue-on-error: true
+        run: |
+          curl -sS -X PATCH \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/user/packages/container/hermes-agent/visibility" \
+            -d '{"visibility":"public"}'
+          echo
+          echo '--- current visibility ---'
+          curl -sS -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/user/packages/container/hermes-agent" \
+            | head -c 500 || true
